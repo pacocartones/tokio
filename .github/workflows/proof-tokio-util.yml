@@ -1,0 +1,104 @@
+# Fork-only proof workflow. Not part of any upstream change.
+name: proof-tokio-util
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full commit sha to test
+        required: true
+      test_target:
+        description: tokio-util integration test target (file name without .rs)
+        required: true
+        default: time_delay_queue
+      filter:
+        description: Test name filter for the repeat job
+        required: false
+        default: ''
+      count:
+        description: Repeats of the named test target
+        required: true
+        default: '10'
+      fmt_paths:
+        description: Space-separated .rs files for rustfmt --check
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -Dwarnings
+  RUST_BACKTRACE: 1
+  FEATURES: full,tokio/test-util
+
+jobs:
+  repeat:
+    name: repeat named test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: run the named test target N times
+        env:
+          TARGET: ${{ inputs.test_target }}
+          FILTER: ${{ inputs.filter }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          cargo test -p tokio-util --features "$FEATURES" --test "$TARGET" --no-run
+          passed=0
+          failed=0
+          for i in $(seq 1 "$COUNT"); do
+            # shellcheck disable=SC2086 # FILTER may be empty
+            if cargo test -p tokio-util --features "$FEATURES" --test "$TARGET" -- $FILTER; then
+              passed=$((passed + 1))
+            else
+              failed=$((failed + 1))
+            fi
+          done
+          echo "repeats: $passed passed, $failed failed of $COUNT"
+          echo "repeats: $passed passed, $failed failed of $COUNT" >> "$GITHUB_STEP_SUMMARY"
+          [ "$failed" -eq 0 ]
+
+  suite:
+    name: tokio-util test suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test -p tokio-util (unit, integration and doc tests)
+        run: cargo test -p tokio-util --features "$FEATURES"
+
+  lint:
+    name: rustfmt and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95'
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: rustfmt --check on the changed files
+        env:
+          FMT_PATHS: ${{ inputs.fmt_paths }}
+        run: |
+          # shellcheck disable=SC2086 # space-separated list on purpose
+          if [ -n "$FMT_PATHS" ]; then rustfmt --check --edition 2021 $FMT_PATHS; fi
+      - name: clippy -p tokio-util --tests
+        run: cargo clippy -p tokio-util --tests --no-deps --features "$FEATURES"
