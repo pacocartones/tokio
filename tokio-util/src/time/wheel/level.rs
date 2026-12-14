@@ -343,11 +343,12 @@ mod test {
     }
 
     #[test]
-    fn next_expiration_wraps_a_slot_behind_now() {
-        // Slot 0 of the top level: its occurrence at tick 0 is already behind
-        // `now`, so the next expiration is a full rotation of the level away.
+    fn next_expiration_wraps_a_slot_at_or_behind_now() {
+        // Slot 0 of the top level starts at tick 0, so its next occurrence is a
+        // full rotation of the level away.
         let level = level_with(5, 1 << 0);
 
+        assert_eq!(level.next_expiration(0).unwrap().deadline, 1 << 36);
         assert_eq!(
             level.next_expiration((1 << 30) + 10).unwrap().deadline,
             1 << 36
