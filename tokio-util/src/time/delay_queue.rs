@@ -507,7 +507,8 @@ impl<T> DelayQueue<T> {
     ///
     /// # Panics
     ///
-    /// This function panics if called from outside the context of a Tokio
+    /// This function panics if `when` is too far in the future.
+    /// It also panics if called from outside the context of a Tokio
     /// runtime or if timers are disabled.
     ///
     /// # Examples
@@ -622,8 +623,8 @@ impl<T> DelayQueue<T> {
     ///
     /// # Panics
     ///
-    /// This function panics if `timeout` is so large that the deadline cannot
-    /// be represented as an [`Instant`].
+    /// This function panics if `timeout` is greater than the maximum
+    /// duration supported by the timer in the current `Runtime`.
     /// It also panics if called from outside the context of a Tokio
     /// runtime or if timers are disabled.
     ///
@@ -656,6 +657,7 @@ impl<T> DelayQueue<T> {
         self.insert_at(value, Instant::now() + timeout)
     }
 
+    #[track_caller]
     fn insert_idx(&mut self, when: u64, key: Key) {
         use self::wheel::{InsertError, Stack};
 
@@ -667,6 +669,7 @@ impl<T> DelayQueue<T> {
                 // The delay is already expired, store it in the expired queue
                 self.expired.push(key, &mut self.slab);
             }
+            Err((_, err)) => panic!("invalid deadline; err={err:?}"),
         }
     }
 
@@ -826,7 +829,8 @@ impl<T> DelayQueue<T> {
     ///
     /// # Panics
     ///
-    /// This function panics if `key` is not contained by the queue.
+    /// This function panics if `when` is too far in the future or if `key` is
+    /// not contained by the queue.
     ///
     /// # Examples
     ///
@@ -975,9 +979,8 @@ impl<T> DelayQueue<T> {
     ///
     /// # Panics
     ///
-    /// This function panics if `timeout` is so large that the deadline cannot
-    /// be represented as an [`Instant`] or if `key` is not contained by the
-    /// queue.
+    /// This function panics if `timeout` is greater than the maximum supported
+    /// duration or if `key` is not contained by the queue.
     ///
     /// # Examples
     ///

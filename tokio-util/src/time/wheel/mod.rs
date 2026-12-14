@@ -44,12 +44,13 @@ pub(crate) struct Wheel<T> {
 /// precision of 1 millisecond.
 const NUM_LEVELS: usize = 6;
 
-/// The range covered by one rotation of the top level
+/// The maximum duration of a delay
 const MAX_DURATION: u64 = (1 << (6 * NUM_LEVELS)) - 1;
 
 #[derive(Debug)]
 pub(crate) enum InsertError {
     Elapsed,
+    Invalid,
 }
 
 impl<T> Wheel<T>
@@ -88,6 +89,8 @@ where
     /// `Err(Elapsed)` indicates that `when` represents an instant that has
     /// already passed. In this case, the caller should fire the timeout
     /// immediately.
+    ///
+    /// `Err(Invalid)` indicates an invalid `when` argument has been supplied.
     pub(crate) fn insert(
         &mut self,
         when: u64,
@@ -96,6 +99,8 @@ where
     ) -> Result<(), (T::Owned, InsertError)> {
         if when <= self.elapsed {
             return Err((item, InsertError::Elapsed));
+        } else if when - self.elapsed > MAX_DURATION {
+            return Err((item, InsertError::Invalid));
         }
 
         // Get the level at which the entry should be stored
@@ -136,17 +141,8 @@ where
 
     /// Next key that will expire
     pub(crate) fn peek(&self, store: &T::Store) -> Option<T::Owned> {
-        let expiration = self.next_expiration()?;
-        let level = &self.levels[expiration.level];
-
-        if expiration.level == NUM_LEVELS - 1 {
-            // A top-level slot can hold entries that are more than a rotation
-            // away, so the slot that is processed next does not necessarily
-            // hold the entry that expires next.
-            level.peek_earliest_entry(store)
-        } else {
-            level.peek_entry_slot(expiration.slot, store)
-        }
+        self.next_expiration()
+            .and_then(|expiration| self.peek_entry(&expiration, store))
     }
 
     /// Advances the timer up to the instant represented by `now`.
@@ -205,31 +201,25 @@ where
 
     /// iteratively find entries that are between the wheel's current
     /// time and the expiration time.  for each in that population either
-    /// return it for notification (in the case of the last level) or file
-    /// it again by its own deadline (in all other cases).
+    /// return it for notification (in the case of the last level) or tier
+    /// it down to the next level (in all other cases).
     pub(crate) fn poll_expiration(
         &mut self,
         expiration: &Expiration,
         store: &mut T::Store,
     ) -> Option<T::Owned> {
-        if expiration.level == 0 {
-            let item = self.pop_entry(expiration, store)?;
-            debug_assert_eq!(T::when(item.borrow(), store), expiration.deadline);
+        while let Some(item) = self.pop_entry(expiration, store) {
+            if expiration.level == 0 {
+                debug_assert_eq!(T::when(item.borrow(), store), expiration.deadline);
 
-            return Some(item);
-        }
+                return Some(item);
+            } else {
+                let when = T::when(item.borrow(), store);
 
-        // Take _all_ of the entries off the slot before processing any of them.
-        // An entry in the top level that is more than a rotation away goes back
-        // into the same slot, so popping entries from the slot one by one would
-        // never empty it.
-        let mut entries = self.levels[expiration.level].take_slot(expiration.slot);
+                let next_level = expiration.level - 1;
 
-        while let Some(item) = entries.pop(store) {
-            let when = T::when(item.borrow(), store);
-            let level = level_for(expiration.deadline, when);
-
-            self.levels[level].add_entry(when, item, store);
+                self.levels[next_level].add_entry(when, item, store);
+            }
         }
 
         None
@@ -250,6 +240,10 @@ where
 
     fn pop_entry(&mut self, expiration: &Expiration, store: &mut T::Store) -> Option<T::Owned> {
         self.levels[expiration.level].pop_entry_slot(expiration.slot, store)
+    }
+
+    fn peek_entry(&self, expiration: &Expiration, store: &T::Store) -> Option<T::Owned> {
+        self.levels[expiration.level].peek_entry_slot(expiration.slot, store)
     }
 
     fn level_for(&self, when: u64) -> usize {
