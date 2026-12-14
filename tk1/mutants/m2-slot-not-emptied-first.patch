@@ -1,0 +1,13 @@
+diff --git a/tokio-util/src/time/wheel/mod.rs b/tokio-util/src/time/wheel/mod.rs
+index e3b40edb..30e05fd0 100644
+--- a/tokio-util/src/time/wheel/mod.rs
++++ b/tokio-util/src/time/wheel/mod.rs
+@@ -225,7 +225,7 @@ where
+         // never empty it.
+         let mut entries = self.levels[expiration.level].take_slot(expiration.slot);
+ 
+-        while let Some(item) = entries.pop(store) {
++        while let Some(item) = entries.pop(store).or_else(|| self.pop_entry(expiration, store)) {
+             let when = T::when(item.borrow(), store);
+             let level = level_for(expiration.deadline, when);
+ 

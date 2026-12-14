@@ -1,0 +1,4 @@
+# A mutant can loop forever: stop each test after 20 s and report it as failed.
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "20s", terminate-after = 1 }
