@@ -1,8 +1,6 @@
-diff --git a/tokio-util/src/time/wheel/mod.rs b/tokio-util/src/time/wheel/mod.rs
-index e3b40edb..bbc6ce27 100644
 --- a/tokio-util/src/time/wheel/mod.rs
 +++ b/tokio-util/src/time/wheel/mod.rs
-@@ -143,7 +143,7 @@ where
+@@ -143,7 +143,7 @@
              // A top-level slot can hold entries that are more than a rotation
              // away, so the slot that is processed next does not necessarily
              // hold the entry that expires next.

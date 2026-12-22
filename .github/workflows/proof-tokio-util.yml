@@ -22,6 +22,12 @@ on:
         type: boolean
         default: false
 
+      rework:
+        description: The head removes the limit (runs the mutants, the model and the far ties)
+        required: true
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -29,6 +35,7 @@ env:
   RUSTFLAGS: -Dwarnings
   RUST_BACKTRACE: 1
   FEATURES: full,tokio/test-util
+  FAR: ${{ inputs.rework }}
   # wheel unit tests, the DelayQueue integration tests and the panic tests
   FILTER: test(/time::wheel/) | binary(time_delay_queue) | binary(panic)
 
@@ -62,7 +69,7 @@ jobs:
         run: |
           git log -1 --format='tested %H'
           mv ci ../ci
-          run() { cargo nextest run -p tokio-util --features "$FEATURES" --config-file ../ci/tk1/nextest.toml --no-fail-fast -E "$FILTER" "$@"; }
+          run() { cargo nextest run -p tokio-util --features "$FEATURES" --config-file ../ci/tk2/nextest.toml -E "$FILTER" "$@"; }
           run --no-run
           passed=0; failed=0
           for i in $(seq 1 "$COUNT"); do
@@ -89,18 +96,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: |
           mv ci ../ci
-          cp ../ci/tk1/tk1_ties.rs tokio-util/tests/
-          cargo test -p tokio-util --features "$FEATURES" --test tk1_ties -- --nocapture
+          cp ../ci/tk2/ties.rs tokio-util/tests/tk2_ties.rs
+          cargo test -p tokio-util --features "$FEATURES" --test tk2_ties -- --nocapture
 
   mutants:
-    if: inputs.full
+    if: inputs.full && inputs.rework
     name: mutant ${{ matrix.mutant }} (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mutant: [m1-one-level-down, m2-slot-not-emptied-first, m3-slot-starting-now-is-due, m4-rotation-ahead-at-every-level, m5-peek-first-slot-only]
+        mutant: [m1-far-entries-go-down, m2-far-entries-not-set-aside, m3-slot-starting-now-is-due, m4-rotation-ahead-at-every-level, m5-peek-first-slot-only]
         profile: [dev, release]
     env:
       RUSTFLAGS: ''
@@ -124,14 +131,14 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           mv ci ../ci
-          git apply ../ci/tk1/mutants/"$MUTANT".patch
+          git apply ../ci/tk2/mutants/"$MUTANT".patch
           git diff
-          run() { cargo nextest run -p tokio-util --cargo-profile "$PROFILE" --features "$FEATURES" --config-file ../ci/tk1/nextest.toml --no-fail-fast -E "$FILTER" "$@"; }
+          run() { cargo nextest run -p tokio-util --cargo-profile "$PROFILE" --features "$FEATURES" --config-file ../ci/tk2/nextest.toml -E "$FILTER" "$@"; }
           run --no-run
           if run; then echo "SURVIVED $MUTANT"; exit 1; else echo "KILLED $MUTANT"; fi
 
   model:
-    if: inputs.full
+    if: inputs.full && inputs.rework
     name: random operations against a model
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -149,11 +156,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: |
           mv ci ../ci
-          cp ../ci/tk1/tk1_model.rs tokio-util/tests/
-          cargo test -p tokio-util --features "$FEATURES" --test tk1_model -- --nocapture
+          cp ../ci/tk2/model.rs tokio-util/tests/tk2_model.rs
+          cargo test -p tokio-util --features "$FEATURES" --test tk2_model -- --nocapture
 
   old-panic-tests:
-    if: inputs.full
+    if: inputs.full && inputs.rework
     name: upstream panic.rs on this head (prints only)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -203,6 +210,9 @@ jobs:
       - run: |
           cargo nextest run -p tokio-util --features full,tokio/test-util
           cargo test --doc -p tokio-util --features full,tokio/test-util
+      - name: all features
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo nextest run -p tokio-util --all-features
       - name: cfg tokio_unstable
         if: matrix.os == 'ubuntu-latest'
         run: cargo nextest run --features full
@@ -414,7 +424,7 @@ jobs:
         run: "! grep --exclude-dir=.git --exclude-dir=target -rne '\\s$' ."
 
   with-other-pr:
-    if: inputs.full
+    if: inputs.full && inputs.rework
     name: with the open peek tie PR merged (prints only)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -443,6 +453,6 @@ jobs:
           cargo check -p tokio-util --features full || echo "DOES NOT BUILD as merged"
           sed -i 's/slot\.peek_earliest(store))/slot.peek_earliest(store, self.level % 2 == 1))/' tokio-util/src/time/wheel/level.rs
           git diff
-          git show ${{ github.sha }}:tk1/tk1_ties.rs > tokio-util/tests/tk1_ties.rs || { git fetch -q origin ${{ github.sha }} && git show ${{ github.sha }}:tk1/tk1_ties.rs > tokio-util/tests/tk1_ties.rs; }
-          cargo test -p tokio-util --features "$FEATURES" --test tk1_ties -- --nocapture
+          git show ${{ github.sha }}:tk2/ties.rs > tokio-util/tests/tk2_ties.rs || { git fetch -q origin ${{ github.sha }} && git show ${{ github.sha }}:tk2/ties.rs > tokio-util/tests/tk2_ties.rs; }
+          cargo test -p tokio-util --features "$FEATURES" --test tk2_ties -- --nocapture
           cargo test -p tokio-util --features "$FEATURES" --test time_delay_queue || true
