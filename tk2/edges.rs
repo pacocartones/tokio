@@ -4,7 +4,7 @@
 use futures::{FutureExt, StreamExt};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tokio::task::unconstrained;
-use tokio::time::{sleep, Duration, Instant};
+use tokio::time::{sleep_until, Duration, Instant};
 use tokio_util::time::delay_queue::Expired;
 use tokio_util::time::DelayQueue;
 
@@ -13,6 +13,11 @@ const SLOT: u64 = 1 << 30;
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
+}
+
+/// `tokio::time::sleep` stops at 30 years, which is less than 14 turns.
+async fn sleep(duration: Duration) {
+    sleep_until(Instant::now() + duration).await;
 }
 
 /// `None` while nothing is due.

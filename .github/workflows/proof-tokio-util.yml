@@ -27,6 +27,11 @@ on:
         required: true
         type: boolean
         default: false
+      edges_only:
+        description: Run nothing but the probe of the top-level edges
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +50,7 @@ defaults:
 
 jobs:
   repeat:
+    if: ${{ !inputs.edges_only }}
     name: DelayQueue tests, repeated
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -79,6 +85,7 @@ jobs:
           [ "$failed" -eq 0 ]
 
   ties:
+    if: ${{ !inputs.edges_only }}
     name: order of equal deadlines (prints only)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -122,7 +129,7 @@ jobs:
           cargo test -p tokio-util --features "$FEATURES" --test tk2_model -- --nocapture
 
   edges:
-    if: inputs.full && inputs.rework
+    if: inputs.edges_only || (inputs.full && inputs.rework)
     name: edges of the top level
     runs-on: ubuntu-latest
     timeout-minutes: 20
