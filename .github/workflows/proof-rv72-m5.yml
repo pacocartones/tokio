@@ -1,0 +1,30 @@
+# Fork-only proof workflow (review-72). Not part of any upstream change.
+name: proof-rv72-m5
+
+on:
+  push:
+    branches: [pc/rv72-m5]
+
+permissions:
+  contents: read
+
+jobs:
+  m5:
+    name: probe m5 with warnings allowed
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: the probe and the tests of the commit against the mutant
+        run: |
+          git apply rv72/m5-peek-first-slot-only.patch && git diff --stat
+          cp rv72/probe.rs tokio-util/tests/rv72_probe.rs
+          cargo test -p tokio-util --features full,tokio/test-util --test rv72_probe --test time_delay_queue --no-run
+          for t in rv72_probe time_delay_queue; do
+            code=0
+            timeout 120 cargo test -p tokio-util --features full,tokio/test-util --test $t --no-fail-fast || code=$?
+            echo "RV72 $t exit=$code"
+          done
