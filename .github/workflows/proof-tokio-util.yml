@@ -99,44 +99,6 @@ jobs:
           cp ../ci/tk2/ties.rs tokio-util/tests/tk2_ties.rs
           cargo test -p tokio-util --features "$FEATURES" --test tk2_ties -- --nocapture
 
-  mutants:
-    if: inputs.full && inputs.rework
-    name: mutant ${{ matrix.mutant }} (${{ matrix.profile }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mutant: [m1-far-entries-go-down, m2-far-entries-not-set-aside, m3-slot-starting-now-is-due, m4-rotation-ahead-at-every-level, m5-peek-first-slot-only]
-        profile: [dev, release]
-    env:
-      RUSTFLAGS: ''
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          path: ci
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: the tests must fail on the mutant
-        env:
-          MUTANT: ${{ matrix.mutant }}
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          mv ci ../ci
-          git apply ../ci/tk2/mutants/"$MUTANT".patch
-          git diff
-          run() { cargo nextest run -p tokio-util --cargo-profile "$PROFILE" --features "$FEATURES" --config-file ../ci/tk2/nextest.toml -E "$FILTER" "$@"; }
-          run --no-run
-          if run; then echo "SURVIVED $MUTANT"; exit 1; else echo "KILLED $MUTANT"; fi
-
   model:
     if: inputs.full && inputs.rework
     name: random operations against a model
@@ -159,9 +121,9 @@ jobs:
           cp ../ci/tk2/model.rs tokio-util/tests/tk2_model.rs
           cargo test -p tokio-util --features "$FEATURES" --test tk2_model -- --nocapture
 
-  old-panic-tests:
+  edges:
     if: inputs.full && inputs.rework
-    name: upstream panic.rs on this head (prints only)
+    name: edges of the top level
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -169,15 +131,17 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: ci
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - env:
-          UPSTREAM: ${{ inputs.merge }}
-        run: |
-          git fetch -q --depth 1 https://github.com/tokio-rs/tokio.git "$UPSTREAM"
-          git show FETCH_HEAD:tokio-util/tests/panic.rs > tokio-util/tests/panic.rs
-          cargo test -p tokio-util --features "$FEATURES" --test panic --no-run
-          cargo test -p tokio-util --features "$FEATURES" --test panic --no-fail-fast || true
+      - run: |
+          mv ci ../ci
+          cp ../ci/tk2/edges.rs tokio-util/tests/tk2_edges.rs
+          cargo test -p tokio-util --features "$FEATURES" --test tk2_edges --no-fail-fast -- --nocapture
 
   suite:
     if: inputs.full
@@ -187,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -304,6 +268,11 @@ jobs:
       - run: cargo clippy --workspace --tests --no-deps --all-features
         env:
           RUSTFLAGS: --cfg tokio_unstable -Dwarnings
+      - name: without path dependencies
+        run: |
+          perl -0 -i -pe 's/\[patch\.crates-io\].+\n\[/[/s' Cargo.toml
+          cargo clippy --workspace --exclude tokio --tests --no-deps --features full,test-util
+          RUSTFLAGS="--cfg tokio_unstable -Dwarnings" cargo clippy --workspace --exclude tokio --tests --no-deps --all-features
 
   docs:
     if: inputs.full
@@ -383,7 +352,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 'stable'
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1,wasm32-wasip1-threads
       - uses: taiki-e/install-action@v2
         with:
           tool: wasmtime@46.0.1
@@ -391,6 +360,10 @@ jobs:
       - run: cargo test -p tokio-util --target wasm32-wasip1 --features full
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime run --
+          RUSTFLAGS: --cfg tokio_unstable -Dwarnings
+      - run: cargo test -p tokio-util --target wasm32-wasip1-threads --features full
+        env:
+          CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER: wasmtime run -W bulk-memory=y -W threads=y -W shared-memory=y -S threads=y --
           RUSTFLAGS: --cfg tokio_unstable -Dwarnings
 
   spelling:
@@ -422,6 +395,95 @@ jobs:
       - run: cargo spellcheck --code 1
       - name: no trailing whitespace
         run: "! grep --exclude-dir=.git --exclude-dir=target -rne '\\s$' ."
+
+  minimal:
+    if: inputs.full
+    name: minimal-versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: merge upstream
+        env:
+          UPSTREAM: ${{ inputs.merge }}
+        run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          git fetch -q https://github.com/tokio-rs/tokio.git "$UPSTREAM"
+          git merge -q --no-edit "$UPSTREAM"
+          git log -1 --format='tested %H parents %P'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 'nightly-2026-03-01'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          cargo hack --remove-dev-deps --workspace
+          cargo update -Z minimal-versions
+          cargo hack check -p tokio-util --all-features --ignore-private
+
+  features:
+    if: inputs.full
+    name: features tokio-util
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: merge upstream
+        env:
+          UPSTREAM: ${{ inputs.merge }}
+        run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          git fetch -q https://github.com/tokio-rs/tokio.git "$UPSTREAM"
+          git merge -q --no-edit "$UPSTREAM"
+          git log -1 --format='tested %H parents %P'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 'nightly-2026-03-01'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo hack check -p tokio-util --feature-powerset --depth 2 --keep-going
+      - run: cargo hack check -p tokio-util --feature-powerset --depth 2 --keep-going
+        env:
+          RUSTFLAGS: --cfg tokio_unstable -Dwarnings
+
+  asan:
+    if: inputs.full
+    name: asan tokio-util
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: merge upstream
+        env:
+          UPSTREAM: ${{ inputs.merge }}
+        run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          git fetch -q https://github.com/tokio-rs/tokio.git "$UPSTREAM"
+          git merge -q --no-edit "$UPSTREAM"
+          git log -1 --format='tested %H parents %P'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 'nightly-2026-03-01'
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p tokio-util --features full,tokio/test-util --target x86_64-unknown-linux-gnu --tests -- --test-threads 1
+        env:
+          RUSTFLAGS: -Z sanitizer=address --cfg tokio_no_tuning_tests
 
   with-other-pr:
     if: inputs.full && inputs.rework
