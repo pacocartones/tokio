@@ -1,0 +1,39 @@
+# Fork-only proof workflow (review-72). Not part of any upstream change.
+name: proof-rv72-pair
+
+on:
+  push:
+    branches: [pc/rv72-pair]
+
+permissions:
+  contents: read
+
+jobs:
+  pair:
+    name: with 8882 merged
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: merge master and 8882
+        run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          git fetch -q https://github.com/tokio-rs/tokio.git dd77de25ced8055364479293555b3f9d306463b9
+          git merge -q --no-edit FETCH_HEAD
+          git fetch -q https://github.com/tokio-rs/tokio.git 953667e22c83f0bca4c98072cc6fdc87ecb45cd0
+          git merge --no-edit FETCH_HEAD
+          git log -1 --format='tested %H parents %P'
+      - name: as merged
+        run: |
+          code=0
+          cargo check -p tokio-util --features full || code=$?
+          echo "RV72 as merged exit=$code"
+      - name: with the argument added
+        run: |
+          sed -i 's/slot\.peek_earliest(store))/slot.peek_earliest(store, self.level % 2 == 1))/' tokio-util/src/time/wheel/level.rs
+          git diff
+          cargo test -p tokio-util --features full,tokio/test-util --test time_delay_queue --test panic
