@@ -1,0 +1,11 @@
+--- a/tokio-util/src/time/wheel/mod.rs
++++ b/tokio-util/src/time/wheel/mod.rs
+@@ -222,7 +222,7 @@
+             } else {
+                 let when = T::when(item.borrow(), store);
+ 
+-                if when - expiration.deadline > MAX_DURATION {
++                if false {
+                     // Only the top level holds entries that are more than a
+                     // rotation away. They stay in this slot, so set them aside
+                     // until it is empty.

@@ -1,0 +1,11 @@
+--- a/tokio-util/src/time/wheel/mod.rs
++++ b/tokio-util/src/time/wheel/mod.rs
+@@ -226,7 +226,7 @@
+                     // Only the top level holds entries that are more than a
+                     // rotation away. They stay in this slot, so set them aside
+                     // until it is empty.
+-                    later.push(item, store);
++                    self.levels[expiration.level].add_entry(when, item, store);
+                     continue;
+                 }
+ 
