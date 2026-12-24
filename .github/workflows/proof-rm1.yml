@@ -1,0 +1,106 @@
+# Fork-only proof workflow. Not part of any upstream change.
+name: proof-rm1
+
+on:
+  push:
+    branches: ["pc/caza-144-RM1-cases"]
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -Dwarnings
+  RUST_BACKTRACE: 1
+  BASE: "1aa0232aa3d476e65c2de473a59912fdce2a6b83"
+  GREEN: "e033e843c7cf6233037807467fd753d398056f06"
+  MUTANT: "8e615c0935b40020a787a62621a7c7b0318412c6"
+
+jobs:
+  doctest:
+    name: doctest ${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [base, green, mutant]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.leg == 'base' && env.BASE || matrix.leg == 'green' && env.GREEN || env.MUTANT }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: git log -1 --format=%H
+      - name: doc tests of reserve_many
+        run: timeout 600 cargo test -p tokio --doc --features full,test-util reserve_many
+
+  probe:
+    name: cases ${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [base, green]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: probe
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.leg == 'base' && env.BASE || env.GREEN }}
+          path: src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: sync_mpsc and the cases
+        working-directory: src
+        run: |
+          git log -1 --format=%H
+          cp ../probe/zz_probe.rs tokio/tests/zz_probe.rs
+          cargo test -p tokio --features full,test-util --test sync_mpsc --test zz_probe -- --nocapture
+
+  doc_suite:
+    name: all tokio doc tests green
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.GREEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p tokio --doc --features full
+
+  docs:
+    name: docs green
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.GREEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly-2026-03-01
+      - run: cargo doc --lib --no-deps --document-private-items --features full,test-util,tracing,io-uring,taskdump
+        env:
+          RUSTFLAGS: --cfg docsrs --cfg tokio_unstable
+          RUSTDOCFLAGS: --cfg docsrs --cfg tokio_unstable -Dwarnings
+
+  style:
+    name: fmt, spelling, whitespace green
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.GREEN }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: rustfmt --check --edition 2021 $(git ls-files '*.rs')
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-spellcheck
+      - run: cargo spellcheck --code 1
+      - name: trailing whitespace
+        run: |
+          if grep --exclude-dir=.git --exclude-dir=target -rne '\s$' .; then exit 1; fi
