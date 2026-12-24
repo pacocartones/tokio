@@ -1184,9 +1184,6 @@ impl<T> Sender<T> {
     pub async fn reserve_many(&self, n: usize) -> Result<PermitIterator<'_, T>, SendError<()>> {
         crate::trace::async_trace_leaf().await;
 
-        if n > self.max_capacity() {
-            return Err(SendError(()));
-        }
         self.reserve_inner(n).await?;
         Ok(PermitIterator {
             chan: &self.chan,
